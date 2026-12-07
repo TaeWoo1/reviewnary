@@ -9,16 +9,16 @@
 name: agent-runtime-ci
 
 on:
+  # No path filter on PRs: every PR to main runs this check, so "agent-runtime-ci / agent-runtime"
+  # can be a required status check without ever being absent on PRs that touch other paths.
   pull_request:
     branches: [main]
-    paths:
-      # Self-contained npm project; nothing outside it feeds the build.
-      - 'agent-runtime/**'
-      - '.github/workflows/agent-runtime-ci.yml'
-  # Guard the trunk too: a merge commit lands code no PR run necessarily covered.
+  # Guard the trunk too: a merge commit lands code no PR run necessarily covered. Push keeps its
+  # path filter, so unrelated pushes to main stay silent.
   push:
     branches: [main]
     paths:
+      # Self-contained npm project; nothing outside it feeds the build.
       - 'agent-runtime/**'
       - '.github/workflows/agent-runtime-ci.yml'
 

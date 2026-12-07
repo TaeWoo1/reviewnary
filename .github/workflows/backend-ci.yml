@@ -11,19 +11,19 @@
 name: backend-ci
 
 on:
+  # No path filter on PRs: every PR to main runs this check, so "backend-ci / backend"
+  # can be a required status check without ever being absent on PRs that touch
+  # other paths.
   pull_request:
+    branches: [main]
+  # Also guard the trunk itself: a merge commit (or a direct push) lands code that
+  # no PR run necessarily covered — e.g. a merge whose result differs from either
+  # side. Push keeps its path filter, so unrelated pushes to main stay silent.
+  push:
     branches: [main]
     paths:
       # The backend is a self-contained Gradle project; nothing outside it feeds
       # the JVM build (the collector talks to it over HTTP, not at compile time).
-      - 'backend/**'
-      - '.github/workflows/backend-ci.yml'
-  # Also guard the trunk itself: a merge commit (or a direct push) lands code that
-  # no PR run necessarily covered — e.g. a merge whose result differs from either
-  # side. Same path filters, so unrelated pushes to main stay silent.
-  push:
-    branches: [main]
-    paths:
       - 'backend/**'
       - '.github/workflows/backend-ci.yml'
 

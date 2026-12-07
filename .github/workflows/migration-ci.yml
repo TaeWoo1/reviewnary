@@ -16,18 +16,15 @@
 name: migration-ci
 
 on:
+  # No path filter on PRs: every PR to main runs this check, so "migration-ci / migrate" can be a
+  # required status check without ever being absent on PRs that touch other paths. Push to main
+  # keeps its path filter.
   pull_request:
     branches: [main]
-    paths:
-      # Anything that can change the schema, how it is applied, or the rules about applying it.
-      - 'backend/src/main/resources/db/migration/**'
-      - 'backend/src/main/resources/application.yml'
-      - 'backend/src/test/java/com/sellerops/migration/**'
-      - 'backend/build.gradle'
-      - '.github/workflows/migration-ci.yml'
   push:
     branches: [main]
     paths:
+      # Anything that can change the schema, how it is applied, or the rules about applying it.
       - 'backend/src/main/resources/db/migration/**'
       - 'backend/src/main/resources/application.yml'
       - 'backend/src/test/java/com/sellerops/migration/**'
