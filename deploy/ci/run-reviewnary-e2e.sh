@@ -7,7 +7,7 @@ expected="${1:?expected Git revision is required}"
 out="${2:?evidence output directory is required}"
 actual="$(git rev-parse HEAD)"
 [[ "$expected" == "$actual" ]] || { echo "Checkout revision mismatch" >&2; exit 1; }
-if [[ -n "$(git status --porcelain --untracked-files=all -- backend frontend agent-runtime docker-compose.yml)" ]]; then
+if [[ -n "$(git status --porcelain --untracked-files=all -- backend frontend agent-runtime contracts docker-compose.yml deploy/ci)" ]]; then
   echo "Application build inputs differ from the checkout revision" >&2
   exit 1
 fi
