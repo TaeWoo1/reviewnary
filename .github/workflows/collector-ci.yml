@@ -12,11 +12,14 @@
 # `docs/ci-coverage.md` for the full covered/excluded list.
 name: Collector CI
 
-# The two path lists below are duplicated verbatim, and must stay in lockstep. They are NOT factored into a
-# YAML anchor: the GitHub Actions workflow parser does not support anchors/aliases, so an anchor here would
-# not be shared — it would be a filter that quietly fails to apply.
 on:
+  # No path filter on PRs, and no branch filter either (PRs to any target branch stay eligible): every PR
+  # runs both jobs, so "Collector CI / collector" and "Collector CI / frontend contract + bridge clients" can
+  # be required status checks without ever being absent on PRs that touch other paths. Only push to main
+  # is path-filtered.
   pull_request:
+  push:
+    branches: [main]
     paths:
       - 'collector/**'
       - 'contracts/**'
@@ -29,6 +32,7 @@ on:
       # The review-import cards build the guidance pack the runtime renders inside the marketplace page, so
       # they are contract consumers too (2026-07-26).
       - 'frontend/src/components/reviewImport/**'
+      - 'frontend/src/components/reviews/**'
       # The guided-connection walkthrough (NAVER issuance) renders from the shared Action Window run view, so
       # it consumes the contract directly (2026-08-05).
       - 'frontend/src/components/guidedConnection/**'
@@ -37,20 +41,6 @@ on:
       - 'frontend/src/components/coupang/**'
       # 상품평 lives on a page, and `[쿠팡에서 보기]` is a contract consumer: ChannelReviews renders from the
       # shared run view. Broad at the directory, like `lib/**` above and for the same reason (2026-08-16).
-      - 'frontend/src/pages/app/**'
-      - 'tools/ci/check-contract-importers.sh'
-      - '.github/workflows/collector-ci.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'collector/**'
-      - 'contracts/**'
-      - 'frontend/src/lib/**'
-      - 'frontend/src/components/actionWindow/**'
-      - 'frontend/src/components/bridge/**'
-      - 'frontend/src/components/reviewImport/**'
-      - 'frontend/src/components/guidedConnection/**'
-      - 'frontend/src/components/coupang/**'
       - 'frontend/src/pages/app/**'
       - 'tools/ci/check-contract-importers.sh'
       - '.github/workflows/collector-ci.yml'

@@ -92,9 +92,12 @@ class GoalSmokePreflightTest {
         Path store = GoalInterpreterPreflight.storeRoot(System.getenv());
         GoalSmokeInputs.Set set = GoalSmokeInputs.assemble(FIXTURE, store);
         if (!Files.exists(store.resolve(GoalSmokeInputs.CAPTURE))) {
-            // CI does not restore the store, and the harness says so rather than inventing the row.
-            assertThat(set.missing()).singleElement().satisfies(m ->
-                    assertThat(m).contains("store.mjs restore inquiry-planner-capture"));
+            // CI does not restore the store, and the harness says so rather than inventing the row: the
+            // diagnostic names the case, the capture file it would have been read from, and why it is absent.
+            assertThat(set.missing()).singleElement().satisfies(m -> assertThat(m)
+                    .contains(GoalSmokeInputs.NO_GOAL_CASE)
+                    .contains(GoalSmokeInputs.CAPTURE)
+                    .contains("the durable eval store is not restored here"));
             assertThat(set.realCustomerText()).isFalse();
             return;
         }
