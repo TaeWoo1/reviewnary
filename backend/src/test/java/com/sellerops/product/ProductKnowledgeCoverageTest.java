@@ -300,9 +300,10 @@ class ProductKnowledgeCoverageTest {
                 Map.of("길이", "2m", "원산지", "대한민국"),
                 List.of(new CanonicalProductVariant("opt-1", "화이트 / 2m", "SKU-77-W",
                         new BigDecimal("12900"), "SALE")),
-                // Read on 08-20; the channel says the listing itself last changed on 07-01. Freshness
-                // follows the first, never the second.
-                Instant.parse("2026-08-20T02:00:00Z"), Instant.parse("2026-07-01T00:00:00Z"),
+                // Read just now — this fixture models a fresh catalogue read, so its observation time must
+                // move with the clock or it ages into STALE. The channel says the listing itself last
+                // changed on 07-01. Freshness follows the first, never the second.
+                Instant.now(), Instant.parse("2026-07-01T00:00:00Z"),
                 "NAVER:PRODUCT_API:v1", 1, null);
     }
 

@@ -1,6 +1,8 @@
 package com.sellerops.reviewissue;
 
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
@@ -137,17 +139,38 @@ public interface ReviewIssueEvidenceRepository extends JpaRepository<ReviewIssue
      * this package is UTC-consistent with it; the report's periods are the seller's calendar (the one the
      * Overview series bucket by), and a review received at 00:30 KST is that day's review, not yesterday's.
      * Measured on the Demo Org, 2026-09-04: 112 REAL reviews and 1,245 inquiries fall on a different day
-     * in UTC than in KST. Native, because the conversion is the database's.
+     * in UTC than in KST.
+     *
+     * <p>The inclusive KST dates become a half-open instant range here, in Java —
+     * {@code [fromInclusive 00:00 Asia/Seoul, day after toInclusive 00:00 Asia/Seoul)} — so the calendar
+     * conversion is not left to the database's {@code at time zone} semantics, which differ between H2
+     * and PostgreSQL. See {@link #issueCountsReceivedBetween}.
+     */
+    default List<Object[]> issueCountsInWindow(UUID orgId, LocalDate fromInclusive, LocalDate toInclusive) {
+        ZoneId seoul = ZoneId.of("Asia/Seoul");
+        return issueCountsReceivedBetween(orgId,
+                fromInclusive.atStartOfDay(seoul).toInstant(),
+                toInclusive.plusDays(1).atStartOfDay(seoul).toInstant());
+    }
+
+    /**
+     * Evidence rows per issue for reviews received in {@code [fromInclusive, toExclusive)}.
+     *
+     * <p>{@code reviews.received_at} is compared directly to the instant bounds, with no time-zone
+     * conversion in SQL, so the KST window computed by {@link #issueCountsInWindow} means the same thing on
+     * H2 and PostgreSQL. Native to keep the {@code reviews} join on the review's receipt time and the
+     * issue id returned as UUID text.
      */
     @Query(value = """
             select cast(e.issue_id as varchar), count(*)
             from review_issue_evidence e
             join reviews r on r.id = e.review_id
             where e.org_id = :orgId
-              and (r.received_at at time zone 'Asia/Seoul')::date between :fromInclusive and :toInclusive
+              and r.received_at >= :fromInclusive
+              and r.received_at < :toExclusive
             group by e.issue_id
             """, nativeQuery = true)
-    List<Object[]> issueCountsInWindow(@Param("orgId") UUID orgId,
-                                       @Param("fromInclusive") LocalDate fromInclusive,
-                                       @Param("toInclusive") LocalDate toInclusive);
+    List<Object[]> issueCountsReceivedBetween(@Param("orgId") UUID orgId,
+                                              @Param("fromInclusive") Instant fromInclusive,
+                                              @Param("toExclusive") Instant toExclusive);
 }
