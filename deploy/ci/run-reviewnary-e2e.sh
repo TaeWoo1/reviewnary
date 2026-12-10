@@ -12,6 +12,17 @@ if [[ -n "$(git status --porcelain --untracked-files=all -- backend frontend age
   exit 1
 fi
 
+gh_run_id=""
+gh_run_attempt=""
+gh_event_name=""
+if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  gh_run_id="${GITHUB_RUN_ID:-}"
+  gh_run_attempt="${GITHUB_RUN_ATTEMPT:-}"
+  gh_event_name="${GITHUB_EVENT_NAME:-}"
+  [[ "$gh_run_id" =~ ^[1-9][0-9]*$ ]] || { echo "GITHUB_RUN_ID must be a positive integer" >&2; exit 1; }
+  [[ "$gh_run_attempt" =~ ^[1-9][0-9]*$ ]] || { echo "GITHUB_RUN_ATTEMPT must be a positive integer" >&2; exit 1; }
+fi
+
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 project="reviewnary-e2e-$(date +%s)-$$"
@@ -31,12 +42,13 @@ finish() {
       stage="cleanup"
     fi
   }
-  python3 - "$out" "$expected" "$code" "$stage" <<'PY'
+  python3 - "$out" "$expected" "$code" "$stage" \
+    "$gh_run_id" "$gh_run_attempt" "$gh_event_name" <<'PY'
 import json
 from pathlib import Path
 import sys
 
-out, revision, code, stage = sys.argv[1:]
+out, revision, code, stage, run_id, run_attempt, event_name = sys.argv[1:]
 receipt = {
     "revision": revision,
     "environment": "ephemeral-compose",
@@ -44,6 +56,12 @@ receipt = {
     "outcome": "passed" if code == "0" else "failed",
     "stage": stage,
 }
+if run_id:
+    receipt["github"] = {
+        "run_id": int(run_id),
+        "run_attempt": int(run_attempt),
+        "event_name": event_name or None,
+    }
 Path(out, "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
 PY
   printf '### ReviewNary E2E\n\n- Revision: `%s`\n- Stage: `%s`\n- Exit: `%s`\n' \
