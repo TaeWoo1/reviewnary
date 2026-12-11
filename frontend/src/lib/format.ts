@@ -64,12 +64,16 @@ export function importDate(iso: string): string {
   return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
 }
 
-/** Future counterpart of relativeTime — "다음 수집 5분 후" style. */
+/** Future counterpart of relativeTime — "다음 수집 5분 후" style. Unparseable input reads as unknown ("-"). */
 export function untilTime(iso: string | null): string {
   if (!iso) {
     return "-";
   }
-  const diffMin = Math.round((new Date(iso).getTime() - Date.now()) / 60000);
+  const at = new Date(iso).getTime();
+  if (Number.isNaN(at)) {
+    return "-";
+  }
+  const diffMin = Math.round((at - Date.now()) / 60000);
   if (diffMin < 1) {
     return "곧";
   }
