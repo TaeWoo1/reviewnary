@@ -115,4 +115,23 @@ class AgentReviewDraftPayloadFloorTest {
         // fixed rules would let one org edit the rules that write every other org's public replies.
         assertThat(AgentDraftPrompt.reviewSystem()).doesNotContain("선바로");
     }
+
+    @Test
+    @DisplayName("B368: the 「후기 읽기」 line is a user-turn section quoting only the review, never the rating")
+    void theReadingLineQuotesOnlyTheReview() {
+        String review = "배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.";
+        String reading = com.sellerops.review.draft.ReviewReading.of(review).promptLine();
+        String body = generator(AgentDraftGenerator.Vendor.OPENAI).reviewRequestBody(
+                new AgentDraftGenerator.ReviewInput(review, List.of(), null, reading));
+        assertThat(body).contains("후기 읽기").contains("뚜껑이 잘 안 닫혀서 물이 새요");
+        String user = AgentDraftPrompt.reviewUser(List.of(), review, null, reading);
+        assertThat(user).doesNotContain("별점");
+        for (String forbidden : FORBIDDEN) {
+            assertThat(body).doesNotContain(forbidden);
+        }
+        // The system turn is fixed bytes: no review text in it.
+        assertThat(AgentDraftPrompt.reviewSystem()).doesNotContain("뚜껑");
+        // No reading, no section.
+        assertThat(AgentDraftPrompt.reviewUser(List.of(), review, null, null)).doesNotContain("후기 읽기");
+    }
 }

@@ -310,6 +310,16 @@ public final class AgentDraftPrompt {
                - 위 항목에 대해 근거가 없으면, 그 항목을 아예 언급하지 마세요. \
                「확인 후 안내드리겠습니다」 같은 유예 문장도 쓰지 마세요.
                - 근거가 없으면 감사와 공감까지만 쓰고 끝내세요. 짧아도 됩니다.
+               - 근거가 없어도 후기에 고객이 직접 쓴 경험(빨리 받았다, 색이 예쁘다, 물이 샌다 등)은 고객의 말로 \
+               짚어 감사하거나 공감하세요. 고객이 쓴 내용은 「~하셨다니」 「~하셨겠어요」처럼 고객의 경험으로 쓰고, \
+               판매자가 아는 사실처럼 단정하지 마세요.
+               - 만족한 점과 불편한 점이 함께 있으면 둘 다 짚으세요. 좋았던 점에는 감사하고, 불편한 점에는 공감하고 \
+               사과하세요. 「후기 읽기」가 주어지면 참고하세요.
+               - 짧은 후기에는 후기에 없는 상품 특징·사용 경험·수치를 지어내지 마세요.
+               - 이 주문의 처리 상태(발송·출고·완료 등)와 도착 날짜는 판매자도 여기서 알 수 없습니다. 쓰지 마세요.
+               - 앞으로 무엇을 하겠다는 약속(「~하겠습니다」 「~드릴게요」 「개선하겠습니다」)을 쓰지 마세요. \
+               「불편하셨겠어요」처럼 고객의 마음을 헤아리는 말, 「부탁드립니다」, 「좋겠습니다」는 괜찮습니다.
+               - 근거에 없는 수치나 단위를 쓰지 마세요. 근거에 있는 수치는 같은 단위로만 쓰세요.
                - 근거는 [상품 정보] [운영 정책] [과거 답변]로 구분되어 있습니다. 상품의 사양·사용법은 \
                [상품 정보]에서만, 배송·교환·환불 같은 회사 규정은 [운영 정책]에서만 가져오세요. \
                [과거 답변]은 표현을 맞추는 데만 쓰고 사실의 출처로 쓰지 마세요.
@@ -320,8 +330,13 @@ public final class AgentDraftPrompt {
                - 별점을 언급하지 마세요.
                - 2~4문장으로 씁니다. 존댓말로 쓰고 인사와 마무리를 포함합니다.
 
+               근거마다 「근거 n」 이름이 붙어 있습니다. 답글이 근거에서 가져온 사실 · 조건 · 수치가 있으면, 그 근거의 \
+               이름과 그 근거에서 쓴 문장을 한 글자도 바꾸지 말고 그대로 옮겨 used에 적습니다(근거마다 하나). 답글이 근거를 \
+               쓰지 않고 후기 내용만으로 썼으면 used는 빈 목록입니다. used에 적지 않은 근거의 내용은 답글에 쓰지 않습니다 — \
+               적은 근거만 답글의 근거로 인정됩니다. [과거 답변]은 used에 적지 않습니다.
+
                반드시 아래 형태의 JSON 객체 하나만 출력하세요. 다른 텍스트, 설명, 코드펜스는 금지입니다.
-               {"comments":"<답글 본문>"}
+               {"comments":"<답글 본문>","used":[{"id":"근거 <번호>","quote":"<그 근거의 문장 그대로>"}]}
                """;
     }
 
@@ -343,16 +358,31 @@ public final class AgentDraftPrompt {
      */
     public static String reviewUser(java.util.List<AgentDraftGenerator.Passage> knowledge,
                                     String reviewBody, String voice) {
+        return reviewUser(knowledge, reviewBody, voice, null);
+    }
+
+    /**
+     * As above, plus 「후기 읽기」 (B368): one line saying how the review is built — praise and a complaint together, a
+     * complaint, or too short to say more than thanks — read from the TEXT, never the rating. It quotes only the
+     * customer's own words, which are already in this turn, so the payload floor does not widen.
+     */
+    public static String reviewUser(java.util.List<AgentDraftGenerator.Passage> knowledge,
+                                    String reviewBody, String voice, String reading) {
         StringBuilder sb = new StringBuilder();
         sb.append("고객 후기:\n").append(reviewBody == null ? "" : reviewBody);
+        if (reading != null && !reading.isBlank()) {
+            sb.append("\n\n후기 읽기:\n").append(reading.strip());
+        }
         sb.append("\n\n판매자가 등록한 근거:\n");
         if (knowledge == null || knowledge.isEmpty()) {
             // Said out loud, for the reason the inquiry lane says it: an absent section reads as
             // "not relevant here", and this one has to read as "there is nothing, so claim nothing".
             sb.append("(없음)");
         } else {
+            // B369: each passage is named 「근거 n」 — the name the writer cites it by in `used`, in this order.
+            int n = 0;
             for (AgentDraftGenerator.Passage passage : knowledge) {
-                sb.append("- ");
+                sb.append("- 근거 ").append(++n).append(' ');
                 if (passage.scopeLabel() != null && !passage.scopeLabel().isBlank()) {
                     sb.append('[').append(passage.scopeLabel()).append("] ");
                 }

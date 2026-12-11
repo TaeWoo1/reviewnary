@@ -15,6 +15,7 @@ import com.sellerops.attention.triage.ReviewTriage;
 import com.sellerops.attention.triage.ReviewTriageRepository;
 import com.sellerops.attention.triage.TriageDisposition;
 import com.sellerops.common.ApiException;
+import com.sellerops.review.draft.ReviewComplaintCoverage;
 import com.sellerops.review.draft.ReviewDraftComposer;
 import com.sellerops.review.draft.dto.GeneratedReviewDraftView;
 import com.sellerops.common.RedactedBody;
@@ -170,7 +171,32 @@ public class ReviewReplyService {
         requireResponseNeeded(orgId, review.getId());
         requireNotFrozen(orgId, review.getId());
         requireChannelNotAnswered(review);
-        return drafts.save(orgId, review.getId(), ACTOR_PREFIX + actorUserId, body, baseVersion);
+        return unchangedSuggestion(orgId, review, body)
+                .map(rule -> drafts.saveAs(orgId, review.getId(), ACTOR_PREFIX + actorUserId, body, baseVersion, rule))
+                .orElseGet(() -> drafts.save(orgId, review.getId(), ACTOR_PREFIX + actorUserId, body, baseVersion));
+    }
+
+    /**
+     * <b>The template, saved as it came, is the template's — not the seller's</b> (B366). Every review a rating sends
+     * to the same template gets the same sentence; saved untouched and stamped {@code SELLER}, that sentence reopened as
+     * 「판매자가 직접 쓴 문장입니다」 and counted as the company's own answer (the knowledge spine reads SELLER/MODEL
+     * approvals as answers). A body that is exactly this review's current suggestion — compared after the same
+     * normalization the draft row stores — is stamped {@code RULE} with the template's version. The first word a person
+     * changes makes the next version theirs.
+     */
+    private Optional<ReviewReplyDraftService.Provenance> unchangedSuggestion(UUID orgId, Review review, String body) {
+        if (body == null) {
+            return Optional.empty();
+        }
+        RedactedBody text = VocPreviewSanitizer.redactFullBody(review.getBody());
+        ReviewReplyProposalProvider.Suggestion suggestion = provider.suggest(
+                new ReviewReplyProposalProvider.ReviewReplyContext(orgId, review.getId(), text.text(), review.getRating()));
+        if (suggestion == null || suggestion.body() == null
+                || !ReviewReplyValidation.normalize(suggestion.body()).equals(ReviewReplyValidation.normalize(body))) {
+            return Optional.empty();
+        }
+        return Optional.of(new ReviewReplyDraftService.Provenance(com.sellerops.inquiry.draft.DraftAuthorKind.RULE.name(),
+                suggestion.providerVersion(), null, null, null));
     }
 
     /**
@@ -193,14 +219,21 @@ public class ReviewReplyService {
         if (composer == null) {
             throw ApiException.conflict("AI 초안 기능을 사용할 수 없습니다.");
         }
-        RedactedBody body = VocPreviewSanitizer.redactFullBody(review.getBody());
         // Plain text, the same way the inquiry composer takes its body. Channels hand reviews over
         // wrapped in markup — measured on this deployment, a NAVER row arrives as
         // «<p class="word">…</p>» — and every downstream reader of it is worse off for the tags: the
         // retrieval counts them as content words, the model reads them as part of what the customer
         // wrote, and a knowledge request that quotes them back is unreadable to the seller.
-        return composer.compose(orgId, review, MarkupText.toPlainText(body.text()),
-                ACTOR_PREFIX + actorUserId);
+        return composer.compose(orgId, review, reviewText(review), ACTOR_PREFIX + actorUserId);
+    }
+
+    /**
+     * The review as the drafting lane reads it — redacted, markup removed. ONE helper for the press, the reopen and the
+     * approval gate (B369): the 「검토 필요」 rule reads this text, and a reopen that read the markup-wrapped body could
+     * disagree with the press that wrote the draft.
+     */
+    private static String reviewText(Review review) {
+        return MarkupText.toPlainText(VocPreviewSanitizer.redactFullBody(review.getBody()).text());
     }
 
     /**
@@ -278,6 +311,14 @@ public class ReviewReplyService {
             int headVersion = drafts.latest(reviewId).map(ReviewReplyDraft::getVersion).orElse(0);
             if (baseVersion.intValue() != headVersion) {
                 throw ApiException.conflict("이미 최신 초안이 있습니다. 새로고침 후 다시 시도하세요.");
+            }
+            // B369: an AI draft that left the customer's complaint unanswered is 「검토 필요」 and is not approved as it
+            // stands — the same rule `canApprove` reports. Editing it makes it the seller's version, which this does not
+            // check; there is no 「approve anyway」 here (an owner decision, not made in this change).
+            String reason = ReviewComplaintCoverage.reasonOf(ReviewDraftComposer.reviewOf(bound.getAuthorKind(),
+                    reviewText(review), bound.getBody()));
+            if (reason != null) {
+                throw ApiException.conflict(reason);
             }
         });
         return approvals.decide(orgId, reviewId, actionRef, target, bound.getVersion(),
@@ -610,9 +651,13 @@ public class ReviewReplyService {
         // that invited a retry which could never succeed. The provenance word itself does not leave the
         // server; what leaves is the consequence and the next step (copy).
         boolean sourceExecutable = identity.forReview(review) == ExecutableIdentity.MARKETPLACE;
+        // B369: the head's 「검토 필요」, by the rule the approval gate applies — so the button and the server agree. A head
+        // the seller already approved (before B369 there was no mark) is their decision on that exact text: not re-marked.
+        java.util.List<String> missed = head == null || approved ? java.util.List.of()
+                : ReviewDraftComposer.reviewOf(head.getAuthorKind(), reviewText(review), head.getBody());
         ReviewReplyCapabilities capabilities = new ReviewReplyCapabilities(
                 responseNeeded && !approved && !channelAnswered,
-                responseNeeded && !approved && !channelAnswered && head != null,
+                responseNeeded && !approved && !channelAnswered && head != null && missed.isEmpty(),
                 approved,
                 responseNeeded && approved,
                 // canStartSubmissionRun — the same rule as canCopy (a guided post is the copy step
@@ -665,11 +710,17 @@ public class ReviewReplyService {
                 // re-derived: re-running the retrieval to answer «was this grounded?» would be a new
                 // retrieval on a read path, and the answer could differ from the one the seller was
                 // shown when the draft was written.
-                head == null ? null : head.getAnswerBasis(),
+                head == null ? null : ReviewDraftComposer.displayBasis(head.getAuthorKind(), head.getAnswerBasis(),
+                        !storedEvidence.isEmpty()),
                 head == null ? null
-                        : ReviewDraftComposer.basisNoteOf(head.getAnswerBasis(),
+                        : ReviewDraftComposer.basisNoteOf(
+                                ReviewDraftComposer.displayBasis(head.getAuthorKind(), head.getAnswerBasis(),
+                                        !storedEvidence.isEmpty()),
                                 !storedEvidence.isEmpty()),
-                guidedUnavailableReason);
+                guidedUnavailableReason,
+                // A standing approval of an older, unflagged version is not reinterpreted: the state is the head's.
+                missed.isEmpty() ? null : ReviewComplaintCoverage.NEEDS_REVIEW,
+                ReviewComplaintCoverage.reasonOf(missed));
     }
 
     /**

@@ -143,5 +143,9 @@ public record ReviewReplyPrepView(
          * this side of the wire; what crosses is the consequence, and the surface turns that into a
          * sentence about what the seller can do next.
          */
-        String guidedUnavailableReason) {
+        String guidedUnavailableReason,
+        // B369: the head's 「검토 필요」 state and its reason, recomputed on every read from the stored version — so a
+        // reopen says exactly what the press said. Null unless the head is the model's and left a complaint unanswered.
+        String draftReviewStatus,
+        String draftReviewReason) {
 }

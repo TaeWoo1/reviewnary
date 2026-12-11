@@ -3,6 +3,7 @@ package com.sellerops.agent.llm;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -106,7 +107,36 @@ public final class AgentDraftResponseParser {
         // The review lane has no category and no title, and this record has both fields. They are
         // NULL rather than filled with a plausible value: a category nobody chose and a subject line
         // a public reply does not have are two facts this parser must not invent to fit a shape.
-        return parseReview(assistantText).map(body -> new ParsedDraft(null, null, body));
+        Optional<String> body = parseReview(assistantText);
+        return body.map(b -> new ParsedDraft(null, null, b, usedOf(assistantText)));
+    }
+
+    /**
+     * B369: what the writer says its reply stands on — 「근거 n」 and a sentence copied from it (root's reply-agent
+     * {@code used} shape, 2026-11-01). Read leniently and never a reason to refuse the draft: an absent, malformed or
+     * over-long list cites NOTHING, and a reply that cites nothing has no ground for any fact in it. Whether a name and
+     * quote are real is not decided here — the review lane verifies them against the passages it showed.
+     */
+    static List<ReviewUse> usedOf(String assistantText) {
+        try {
+            JsonNode node = MAPPER.readTree(stripFence(assistantText.trim()));
+            List<ReviewUse> out = new java.util.ArrayList<>();
+            for (JsonNode u : node.path("used")) {
+                if (u.isObject() && u.path("id").isTextual() && u.path("quote").isTextual() && out.size() < MAX_USED) {
+                    out.add(new ReviewUse(u.path("id").asText(), u.path("quote").asText()));
+                }
+            }
+            return List.copyOf(out);
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** At most this many citations are read; a longer list is cut, never trusted further. */
+    static final int MAX_USED = 12;
+
+    /** One citation as the writer gave it: the passage's name and a sentence from it. Unverified. */
+    public record ReviewUse(String id, String quote) {
     }
 
     public static Optional<String> parseReview(String assistantText) {
@@ -159,6 +189,14 @@ public final class AgentDraftResponseParser {
      * the closed set; from {@link #parseReviewDraft}, {@code category} and {@code title} are null
      * because a public review reply has neither.
      */
-    public record ParsedDraft(String category, String title, String comments) {
+    public record ParsedDraft(String category, String title, String comments, List<ReviewUse> used) {
+        public ParsedDraft {
+            used = used == null ? List.of() : List.copyOf(used);
+        }
+
+        /** Every lane but the review lane: no citations are read. */
+        public ParsedDraft(String category, String title, String comments) {
+            this(category, title, comments, List.of());
+        }
     }
 }

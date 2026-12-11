@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VocItemReplyPrep } from "./VocItemReplyPrep";
+import { VocItemReplyPrep, draftProvenanceNote } from "./VocItemReplyPrep";
 import { api } from "../lib/apiClient";
 import type { ReviewReplyApprovalResponse, ReviewReplyDraft, ReviewReplyPrep } from "../lib/types";
 
@@ -157,10 +157,17 @@ describe("VocItemReplyPrep", () => {
     });
   });
 
-  it("shows the whole redacted body and seeds the editor from the suggestion", async () => {
+  // B366: opening a review fills in nothing — the rating's template is the same sentence on every review it matches.
+  it("shows the whole redacted body and leaves the editor empty until the seller loads the template", async () => {
     await renderPanel();
     expect(screen.getByText("합성-리뷰-본문: 배송이 너무 늦었습니다")).toBeTruthy();
+    expect(screen.getByLabelText("답변 초안")).toHaveValue("");
+    expect(api.saveReviewReplyDraft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "기본 문구 불러오기" }));
     expect(screen.getByLabelText("답변 초안")).toHaveValue("합성-추천-초안");
+    // Loaded, not saved: still nothing stored, and the button is gone once the editor has text.
+    expect(api.saveReviewReplyDraft).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "기본 문구 불러오기" })).toBeNull();
   });
 
   /**
@@ -197,7 +204,7 @@ describe("VocItemReplyPrep", () => {
 
   it("keeps the template sentence for a draft the template floor actually wrote", async () => {
     await renderPanel(prepView({ draftAuthorKind: "RULE" }));
-    expect(screen.getByText(/저장된 문구에서 시작합니다/)).toBeTruthy();
+    expect(screen.getByText(/저장된 기본 문구입니다/)).toBeTruthy();
   });
 
   /**
@@ -206,7 +213,7 @@ describe("VocItemReplyPrep", () => {
    */
   it("claims no author at all when the saved version records none", async () => {
     await renderPanel(prepView({ draftAuthorKind: null }));
-    expect(screen.queryByText(/저장된 문구에서 시작합니다/)).toBeNull();
+    expect(screen.queryByText(/저장된 기본 문구입니다/)).toBeNull();
     expect(screen.queryByText(/AI가 썼습니다/)).toBeNull();
     expect(screen.queryByText(/판매자가 직접 쓴 문장입니다/)).toBeNull();
     expect(screen.getByLabelText("답변 초안")).toBeTruthy();
@@ -302,6 +309,44 @@ describe("VocItemReplyPrep", () => {
     expect(body.state).toBe("APPROVED");
     expect(body.baseVersion).toBe(2);
     expect(body.commandId).toBeTruthy();
+  });
+
+  // B369: an AI draft the server marks 「검토 필요」 — the mark and its reason are on screen, 승인 is unavailable (the
+  // server's own canApprove), and the editor and 저장 stay open so the seller can fix it.
+  it("shows 검토 필요 with the reason over an AI draft that skipped a complaint, blocks 승인, and keeps editing open", async () => {
+    const user = userEvent.setup();
+    const reason = "후기의 불편한 점 「뚜껑이 잘 안 닫혀서 물이 새요」을 답글이 다루지 않았습니다. 고쳐 저장한 뒤 승인할 수 있습니다.";
+    await renderPanel(
+      prepView({
+        draft: {
+          version: 1,
+          body: "빨리 받으셨다니 기쁩니다.",
+          contentFingerprint: "mock-m",
+          fingerprintAlgorithm: "review-reply-v1",
+          createdAt: "2026-12-12T00:00:00Z",
+        },
+        draftAuthorKind: "MODEL",
+        draftReviewStatus: "NEEDS_REVIEW",
+        draftReviewReason: reason,
+        capabilities: { canSave: true, canApprove: false, canWithdraw: false, canCopy: false, canStartSubmissionRun: false },
+      }),
+    );
+    const mark = screen.getByTestId("draft-needs-review");
+    expect(mark.textContent).toContain("검토 필요");
+    expect(mark.textContent).toContain(reason);
+    const approve = screen.getByRole("button", { name: "승인" });
+    expect(approve).toHaveAttribute("aria-disabled", "true");
+    await user.click(approve);
+    expect(api.decideReviewReplyApproval).not.toHaveBeenCalled();
+    const editor = screen.getByLabelText("답변 초안");
+    expect(editor).not.toHaveAttribute("readonly");
+    await user.type(editor, " 물이 새서 불편하셨겠어요.");
+    expect((editor as HTMLTextAreaElement).value).toContain("물이 새서");
+  });
+
+  it("does not show 검토 필요 over an approved head", async () => {
+    await renderPanel({ ...APPROVED, draftReviewStatus: "NEEDS_REVIEW", draftReviewReason: "x" });
+    expect(screen.queryByTestId("draft-needs-review")).toBeNull();
   });
 
   it("freezes the editor once approved and explains the way out", async () => {
@@ -1046,5 +1091,15 @@ describe("VocItemReplyPrep — the channel already answered", () => {
 
     await screen.findByRole("button", { name: /네이버에서 직접 답변하기/ });
     expect(screen.queryByTestId("channel-answered-notice")).not.toBeInTheDocument();
+  });
+});
+
+describe("B368 — the author line says what the AI draft was written from", () => {
+  it("a thanks-only MODEL draft says 리뷰 내용만, never 저장된 지식을 근거로", () => {
+    expect(draftProvenanceNote("MODEL", false, "THANKS_ONLY")).toBe(
+      "아래 초안은 리뷰 내용만 참고해 AI가 썼습니다. 내용을 확인하고 직접 고쳐 주세요.",
+    );
+    expect(draftProvenanceNote("MODEL", false, "GROUNDED")).toContain("저장된 지식을 근거로");
+    expect(draftProvenanceNote("SELLER", false, "THANKS_ONLY")).toBe("아래 초안은 판매자가 직접 쓴 문장입니다.");
   });
 });

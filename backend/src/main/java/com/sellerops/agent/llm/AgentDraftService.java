@@ -160,14 +160,22 @@ public class AgentDraftService {
      * <p>Returns the body alone. There is no title and no category to return: a review reply has no
      * subject line, and which wording the org uses was decided by the template key before this call.
      */
-    public Optional<String> draftReviewReply(UUID orgId, String reviewBody,
-                                             List<AgentDraftGenerator.Passage> knowledge, String style) {
+    /** A review reply and the citations its writer gave (B369) — unverified until the review lane checks them. */
+    public record ReviewAnswer(String comments, List<AgentDraftResponseParser.ReviewUse> used) {
+        public ReviewAnswer {
+            used = used == null ? List.of() : List.copyOf(used);
+        }
+    }
+
+    public Optional<ReviewAnswer> draftReviewReply(UUID orgId, String reviewBody,
+                                             List<AgentDraftGenerator.Passage> knowledge, String style,
+                                             String reading) {
         if (!access.allows(properties, orgId)) {
             return Optional.empty();
         }
         AgentDraftGenerator.Result result = generator().generateReview(
-                new AgentDraftGenerator.ReviewInput(reviewBody, knowledge, style));
-        Optional<String> written = result.draft().map(AgentDraftResponseParser.ParsedDraft::comments);
+                new AgentDraftGenerator.ReviewInput(reviewBody, knowledge, style, reading));
+        Optional<ReviewAnswer> written = result.draft().map(d -> new ReviewAnswer(d.comments(), d.used()));
         log.info("agent_review_draft orgId={} drafted={} grounded={} styled={} reason={} {}",
                 orgId, written.isPresent(), knowledge == null ? 0 : knowledge.size(),
                 style != null && !style.isBlank(), result.reason(), result.metrics().toLogFields());
