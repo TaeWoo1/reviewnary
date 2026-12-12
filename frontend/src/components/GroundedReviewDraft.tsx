@@ -41,6 +41,7 @@ export function GroundedReviewDraft({
   storedBasis,
   storedBasisNote,
   hasStoredDraft,
+  storedVersion = null,
   onDrafted,
 }: {
   accountId: string;
@@ -68,6 +69,12 @@ export function GroundedReviewDraft({
    * generated one. What WROTE the head is a separate fact, and the panel above states it.
    */
   hasStoredDraft: boolean;
+  /**
+   * The saved head's version (B366). This session's generation speaks only while it is still that version or newer:
+   * once the seller saves an edit over it, the head is a SELLER version and the old MODEL basis and citations must not
+   * stay on screen above a sentence they did not write.
+   */
+  storedVersion?: number | null;
   /** Hand the generated body to the editor. Called synchronously; never awaited. */
   onDrafted: (body: string) => void;
 }) {
@@ -75,17 +82,25 @@ export function GroundedReviewDraft({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showEvidence, setShowEvidence] = useState(false);
+  // B368: a press that saved nothing says why here, and changes nothing else — the saved head, its basis and its
+  // citations stay on screen. What that press DID find out (the knowledge it asked for) is kept with the reason.
+  const [failure, setFailure] = useState<{ message: string; gaps: ReviewKnowledgeGapView[] } | null>(null);
+  const notice = failure?.message ?? null;
+  // This session's result, while it is still the saved head (or the head the panel has not re-read yet).
+  const current =
+    result?.draft != null && (storedVersion == null || result.draft.version >= storedVersion) ? result : null;
 
   // What is on screen: this session's generation if there is one, else the stored head's record.
   // The stored record is what survives a reload — 「왜 이렇게 썼어요?」 has to answer the same way
   // tomorrow, and it answers from the citations the saved version carries.
-  const evidence = result ? result.evidence : storedEvidence;
-  const gaps = result?.knowledgeGaps ?? [];
+  const evidence = current ? current.evidence : storedEvidence;
+  // The latest press's asks: a press that saved nothing still names what is missing, and it is filed in 확인 필요.
+  const gaps = failure ? failure.gaps : (current?.knowledgeGaps ?? []);
   // The same rule as the citations above: this session's generation if there is one, else the saved
   // version's own record. The basis is the fact that decides whether the text in the editor is this
   // company's knowledge or its safe default, so it has to survive a reload — before this it did not.
-  const basis = result ? result.answerBasis : storedBasis;
-  const basisNote = result ? result.answerBasisNote : storedBasisNote;
+  const basis = current ? current.answerBasis : storedBasis;
+  const basisNote = current ? current.answerBasisNote : storedBasisNote;
 
   async function generate() {
     if (busy) return;
@@ -93,6 +108,15 @@ export function GroundedReviewDraft({
     setError(null);
     try {
       const view = await api.generateReviewReplyDraft(accountId, actionRef);
+      if (view.draft == null) {
+        // Nothing was saved (B368): the editor and the saved draft are left exactly as they are.
+        setFailure({
+          message: view.unavailableMessage ?? "AI 초안을 만들지 못했습니다. 초안은 바뀌지 않았습니다.",
+          gaps: view.knowledgeGaps ?? [],
+        });
+        return;
+      }
+      setFailure(null);
       setResult(view);
       setShowEvidence(false);
       // Hand the text over WITHOUT awaiting. What the seller is waiting for is the draft, and it is
@@ -114,24 +138,24 @@ export function GroundedReviewDraft({
           {busy ? "준비하는 중…" : result || hasStoredDraft ? "다시 준비하기" : "AI 초안 준비"}
         </Btn>
         {/* Said where the button is: a draft is a draft, and this one is not sent by pressing it. */}
-        <span className="text-sm text-muted">저장된 지식을 근거로 초안만 만듭니다.</span>
+        <span className="text-sm text-muted">저장된 지식이나 리뷰 내용으로 초안만 만듭니다.</span>
       </div>
 
       {error ? <p className="break-keep text-sm text-bad" role="alert">{error}</p> : null}
 
       {basis ? (
         <p className="flex flex-wrap items-center gap-2 text-sm" role="status" data-testid="grounded-review-basis">
-          <Status tone={basis === "GROUNDED" ? "good" : "neutral"}>
-            {basis === "GROUNDED" ? "근거 있음" : "기본 문구"}
-          </Status>
+          <Status tone={basis === "GROUNDED" ? "good" : "neutral"}>{basisChip(basis)}</Status>
           {basisNote ? <span className="break-keep text-muted">{basisNote}</span> : null}
         </p>
       ) : null}
 
       {/* An operational fact, kept apart from anything about the seller's knowledge — the budget, the
           capability, the vendor, or a promise the evidence did not support. */}
-      {result?.unavailableMessage ? (
-        <p className="break-keep text-sm text-warn" role="status">{result.unavailableMessage}</p>
+      {(notice ?? current?.unavailableMessage) ? (
+        <p className="break-keep text-sm text-warn" role="status" data-testid="grounded-review-unavailable">
+          {notice ?? current?.unavailableMessage}
+        </p>
       ) : null}
 
       {evidence.length > 0 ? (
@@ -199,4 +223,14 @@ function Gap({ gap, onSaved }: { gap: ReviewKnowledgeGapView; onSaved: () => voi
       />
     </div>
   );
+}
+
+/**
+ * The chip for a stored or generated basis. THANKS_ONLY (B368): the model wrote from the review alone — 「리뷰만 참고」,
+ * never 「근거 있음」 and never 「기본 문구」.
+ */
+export function basisChip(basis: string): string {
+  if (basis === "GROUNDED") return "근거 있음";
+  if (basis === "THANKS_ONLY") return "리뷰만 참고";
+  return "기본 문구";
 }

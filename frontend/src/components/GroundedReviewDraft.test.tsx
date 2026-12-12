@@ -95,6 +95,29 @@ function draw(
   return onDrafted;
 }
 
+describe("B366 — this session's AI result yields to a newer saved version", () => {
+  it("drops the MODEL basis and citations once the seller saved an edit over the generated version", async () => {
+    generateReviewReplyDraft.mockResolvedValue(grounded()); // version 5
+    const view = (storedVersion: number) => (
+      <MemoryRouter>
+        <GroundedReviewDraft accountId="acc-1" actionRef="review:r-1" storedEvidence={[]} storedBasis={null}
+          storedBasisNote={null} hasStoredDraft storedVersion={storedVersion} onDrafted={vi.fn()} />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(4));
+    await userEvent.click(screen.getByTestId("grounded-review-generate"));
+    expect(await screen.findByText("근거 있음")).toBeInTheDocument();
+    expect(screen.getByText(/왜 이렇게/)).toBeInTheDocument();
+    // The panel re-read: head is 5, still the generated one.
+    rerender(view(5));
+    expect(screen.getByText("근거 있음")).toBeInTheDocument();
+    // The seller edited and saved: head 6 is theirs, with no stored basis and no citations.
+    rerender(view(6));
+    expect(screen.queryByText("근거 있음")).toBeNull();
+    expect(screen.queryByText(/왜 이렇게/)).toBeNull();
+  });
+});
+
 describe("Grounded Review Drafting v1 — the draft first, then why, then what is missing", () => {
   it("hands the generated body to the editor and never sends anything", async () => {
     generateReviewReplyDraft.mockResolvedValue(grounded());
@@ -166,16 +189,60 @@ describe("Grounded Review Drafting v1 — the draft first, then why, then what i
     expect(generateReviewReplyDraft).not.toHaveBeenCalled();
   });
 
-  it("an operational failure is said as one — never as a statement about the seller's knowledge", async () => {
+  it("a press that saved nothing says why and leaves the editor and the saved basis untouched (B368)", async () => {
     generateReviewReplyDraft.mockResolvedValue({
       ...grounded(),
-      authorKind: "RULE",
-      draft: { ...DRAFT, body: "저희 제품을 이용해 주셔서 감사합니다." },
-      unavailableMessage: "근거에 없는 교환·환불·보상 약속이 들어가 AI 초안을 저장하지 않았습니다. 저장된 문구로 초안을 준비했습니다.",
+      draft: null,
+      authorKind: null,
+      answerBasis: null,
+      answerBasisNote: null,
+      evidence: [],
+      unavailableMessage: "근거로 확인되지 않는 상품 사실 내용이 들어가 AI 초안을 저장하지 않았습니다. 초안은 바뀌지 않았습니다.",
     });
-    draw();
+    const onDrafted = draw(grounded().evidence, vi.fn(), { basis: "GROUNDED", note: "판매자가 등록한 근거를 사용해 썼습니다." }, true);
     await userEvent.click(screen.getByTestId("grounded-review-generate"));
-    expect(await screen.findByText(/근거에 없는 교환·환불·보상 약속/)).toBeInTheDocument();
+    expect(await screen.findByTestId("grounded-review-unavailable")).toHaveTextContent("초안은 바뀌지 않았습니다");
+    expect(onDrafted).not.toHaveBeenCalled();
+    // The saved head's own record — its basis and its citation — is still what the panel says.
+    expect(screen.getByText("근거 있음")).toBeInTheDocument();
+    expect(screen.getByTestId("grounded-review-why")).toHaveTextContent("근거 1");
+  });
+
+  it("a press that saved nothing still shows the knowledge it found missing, beside the reason (B368)", async () => {
+    generateReviewReplyDraft.mockResolvedValue({
+      ...floor(),
+      draft: null,
+      authorKind: null,
+      answerBasis: null,
+      answerBasisNote: null,
+      unavailableMessage: "AI 초안을 만들지 못했습니다. 초안은 바뀌지 않았습니다. 필요하면 기본 문구를 불러와 쓰세요.",
+    });
+    const onDrafted = draw();
+    await userEvent.click(screen.getByTestId("grounded-review-generate"));
+    expect(await screen.findByTestId("grounded-review-unavailable")).toHaveTextContent("AI 초안을 만들지 못했습니다");
+    expect(screen.getByTestId("grounded-review-gaps")).toHaveTextContent("괜찮긴한데 잘떨어지네요");
+    expect(onDrafted).not.toHaveBeenCalled();
+  });
+
+  it("a thanks-only draft is labelled 「리뷰만 참고」 when generated and on a reopen — never 근거 있음 or 기본 문구 (B368)", async () => {
+    generateReviewReplyDraft.mockResolvedValue({
+      ...grounded(),
+      answerBasis: "THANKS_ONLY",
+      answerBasisNote: "등록된 근거를 쓰지 않고 리뷰 내용만 참고해 감사와 공감을 썼습니다.",
+      evidence: [],
+    });
+    const onDrafted = draw();
+    await userEvent.click(screen.getByTestId("grounded-review-generate"));
+    expect(await screen.findByText("리뷰만 참고")).toBeInTheDocument();
+    expect(screen.queryByText("근거 있음")).toBeNull();
+    expect(screen.queryByText("기본 문구")).toBeNull();
+    expect(onDrafted).toHaveBeenCalledWith(DRAFT.body);
+  });
+
+  it("reopen: a stored THANKS_ONLY version reads 「리뷰만 참고」 with its note (B368)", () => {
+    draw([], vi.fn(), { basis: "THANKS_ONLY", note: "등록된 근거를 쓰지 않고 리뷰 내용만 참고해 감사와 공감을 썼습니다." }, true);
+    expect(screen.getByText("리뷰만 참고")).toBeInTheDocument();
+    expect(screen.getByText(/리뷰 내용만 참고해 감사와 공감/)).toBeInTheDocument();
   });
 
   it("why a generation did not happen: the review's own state, or the machine", () => {

@@ -2,6 +2,8 @@ package com.sellerops.review.draft;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -139,8 +141,8 @@ class ReviewDraftComposerTest {
     void theBasisSentenceIsReadBackNotRecomputed() {
         // Exactly what the generation reports, for a grounded draft with citations.
         retrieval(DraftKnowledgeState.GROUNDED, productPassage("실리콘 표면에는 부착되지 않습니다."));
-        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE)))
-                .thenReturn(java.util.Optional.of("실리콘 표면에는 부착되지 않습니다. 확인 부탁드립니다."));
+        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answer("실리콘 표면에는 부착되지 않습니다. 확인 부탁드립니다.", "실리콘 표면에는 부착되지 않습니다"));
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
         assertThat(view.answerBasis()).isEqualTo("GROUNDED");
         assertThat(view.answerBasisNote())
@@ -175,27 +177,59 @@ class ReviewDraftComposerTest {
     }
 
     @Test
-    @DisplayName("no evidence: NO MODEL IS CALLED, the org's own template is the draft, and the gap names the customer's words")
-    void withoutEvidenceNothingIsInvented() {
+    @DisplayName("no evidence: the model writes thanks and empathy from the review alone — THANKS_ONLY, no citations (B368)")
+    void withoutEvidenceTheModelWritesFromTheReviewAlone() {
         retrieval(DraftKnowledgeState.NO_LIBRARY);
+        ArgumentCaptor<List<com.sellerops.agent.llm.AgentDraftGenerator.Passage>> shown = ArgumentCaptor.forClass(List.class);
+        ArgumentCaptor<String> reading = ArgumentCaptor.forClass(String.class);
+        when(model.draftReviewReply(eq(ORG), eq(BODY), shown.capture(), eq(TEMPLATE), reading.capture()))
+                .thenReturn(answer("괜찮게 봐 주셨는데 잘 떨어져서 불편하셨겠어요. 불편을 드려 죄송합니다."));
 
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
 
-        // The strongest possible guarantee that nothing was invented: the machine that could invent
-        // was never started.
-        verify(model, never()).draftReviewReply(any(), any(), any(), any());
-        verify(quota, never()).consume(any(), any(), any());
-        assertThat(view.draft().body()).isEqualTo(TEMPLATE);
-        assertThat(view.authorKind()).isEqualTo("RULE");
-        assertThat(view.answerBasis()).isEqualTo("NO_ANSWER_BASIS");
+        assertThat(shown.getValue()).as("nothing the seller registered reached the model").isEmpty();
+        // The review is read, not its rating: praise and a complaint together, the complaint quoted back.
+        assertThat(reading.getValue()).contains("만족한 점과 불편한 점이 함께").contains("잘떨어지네요");
+        assertThat(view.authorKind()).isEqualTo("MODEL");
+        assertThat(view.answerBasis()).isEqualTo(ReviewDraftComposer.BASIS_THANKS_ONLY);
+        assertThat(view.answerBasisNote()).isEqualTo(ReviewDraftComposer.BASIS_THANKS_ONLY_NOTE);
         assertThat(view.evidence()).isEmpty();
-        assertThat(view.templateSource()).isEqualTo("DEFAULT");
-
-        // <b>No ask</b> (Pilot QA, 2026-09-06). This review is ★4, the issue extractor did not record
-        // it (the repository above returns nothing), and the customer asked nothing — so nothing about
-        // the REVIEW says an answer was owed, and an empty library is a fact about the library. The
-        // draft is still the seller's own template and the screen still says what it used.
+        verify(evidence, never()).save(any(ReviewDraftEvidence.class));
+        assertThat(view.unavailableMessage()).isNull();
+        // <b>No ask</b> (Pilot QA, 2026-09-06): nothing about the REVIEW says an answer was owed.
         assertThat(view.knowledgeGaps()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("no evidence: a product figure, an order state or a promise is refused BEFORE save — nothing is saved (B368)")
+    void withoutEvidenceAnInventedFactIsRefusedAndNothingIsSaved() {
+        retrieval(DraftKnowledgeState.NO_LIBRARY);
+        for (String invented : List.of("이 제품은 350g으로 가벼운 편입니다.",
+                "주문하신 상품은 이미 배송 완료로 처리되었습니다.",
+                "다음 주문은 꼭 빠르게 보내 드리겠습니다.")) {
+            when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE), nullable(String.class)))
+                    .thenReturn(answer("후기 감사합니다. " + invented));
+            GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
+            assertThat(view.draft()).as(invented).isNull();
+            assertThat(view.authorKind()).isNull();
+            assertThat(view.unavailableMessage()).contains("AI 초안을 저장하지 않았습니다").contains("초안은 바뀌지 않았습니다");
+        }
+        verify(drafts, never()).saveAs(any(), any(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("capability off / model silent: nothing is saved and the template never goes in silently (B368)")
+    void aFailedPressSavesNothing() {
+        retrieval(DraftKnowledgeState.NO_LIBRARY);
+        GeneratedReviewDraftView silent = composer.compose(ORG, review(), BODY, "SELLER:u1");
+        assertThat(silent.draft()).isNull();
+        assertThat(silent.unavailableMessage()).isEqualTo(ReviewDraftComposer.MODEL_FAILED);
+
+        when(model.isEnabledFor(ORG)).thenReturn(false);
+        GeneratedReviewDraftView off = composer.compose(ORG, review(), BODY, "SELLER:u1");
+        assertThat(off.draft()).isNull();
+        assertThat(off.unavailableMessage()).isEqualTo(ReviewDraftComposer.CAPABILITY_OFF);
+        verify(drafts, never()).saveAs(any(), any(), anyString(), anyString(), anyInt(), any());
     }
 
     @Test
@@ -228,8 +262,8 @@ class ReviewDraftComposerTest {
     void withEvidenceTheModelWritesInsideIt() {
         retrieval(DraftKnowledgeState.GROUNDED,
                 productPassage("표면의 먼지와 기름기를 닦아낸 뒤 눌러 붙여 주세요."));
-        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE)))
-                .thenReturn(Optional.of("후기 감사합니다. 부착 전 표면의 먼지를 닦아 주시면 더 잘 붙습니다."));
+        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answer("후기 감사합니다. 부착 전 표면의 먼지를 닦아 주시면 더 잘 붙습니다.", "표면의 먼지와 기름기를 닦아낸 뒤"));
 
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
 
@@ -246,24 +280,23 @@ class ReviewDraftComposerTest {
     }
 
     @Test
-    @DisplayName("an unsupported promise is REFUSED, not edited — the template floor is saved instead")
-    void anUnsupportedPromiseFallsBackToTheTemplate() {
+    @DisplayName("an unsupported promise is REFUSED, not edited — and nothing is saved (B368: no silent template)")
+    void anUnsupportedPromiseSavesNothing() {
         retrieval(DraftKnowledgeState.GROUNDED,
                 productPassage("표면의 먼지와 기름기를 닦아낸 뒤 눌러 붙여 주세요."));
-        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE)))
-                .thenReturn(Optional.of("불편을 드려 죄송합니다. 교환 도와드리겠습니다."));
+        when(model.draftReviewReply(eq(ORG), eq(BODY), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answer("불편을 드려 죄송합니다. 교환 도와드리겠습니다."));
 
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
 
-        assertThat(view.draft().body()).isEqualTo(TEMPLATE);
-        assertThat(view.authorKind()).isEqualTo("RULE");
-        assertThat(view.unavailableMessage()).isEqualTo(ReviewDraftComposer.UNSUPPORTED_CLAIM);
-        // Nothing was cited, because nothing the model wrote survived.
+        assertThat(view.draft()).isNull();
+        assertThat(view.authorKind()).isNull();
+        assertThat(view.answerBasis()).isNull();
+        assertThat(view.unavailableMessage()).contains("교환·환불·보상").contains("판매자 약속")
+                .contains("AI 초안을 저장하지 않았습니다");
         assertThat(view.evidence()).isEmpty();
         verify(evidence, never()).save(any(ReviewDraftEvidence.class));
-        // The basis is still GROUNDED: the evidence existed. What failed was the machinery, and the
-        // two are different questions — the same separation the inquiry lane makes.
-        assertThat(view.answerBasis()).isEqualTo("GROUNDED");
+        verify(drafts, never()).saveAs(any(), any(), anyString(), anyString(), anyInt(), any());
     }
 
     @Test
@@ -275,14 +308,15 @@ class ReviewDraftComposerTest {
 
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
 
-        assertThat(view.draft().body()).isEqualTo(TEMPLATE);
+        assertThat(view.draft()).isNull();
         assertThat(view.unavailableMessage()).isNotNull();
         assertThat(view.unavailableMessage()).doesNotContain("답변 기준");
-        verify(model, never()).draftReviewReply(any(), any(), any(), any());
+        verify(drafts, never()).saveAs(any(), any(), anyString(), anyString(), anyInt(), any());
+        verify(model, never()).draftReviewReply(any(), any(), any(), any(), any());
     }
 
     @Test
-    @DisplayName("the org's own wording is reported as the org's, and is what a floor draft says")
+    @DisplayName("the org's own wording is reported as the org's — and is never saved in place of a failed press (B368)")
     void theOrgTemplateIsReportedAsSuch() {
         retrieval(DraftKnowledgeState.NO_MATCH);
         when(templates.resolve(eq(ORG), any(ReviewReplyTemplateKey.class)))
@@ -290,8 +324,153 @@ class ReviewDraftComposerTest {
 
         GeneratedReviewDraftView view = composer.compose(ORG, review(), BODY, "SELLER:u1");
 
-        assertThat(view.draft().body()).isEqualTo("선바로입니다. 후기 감사합니다.");
+        assertThat(view.draft()).isNull();
         assertThat(view.templateSource()).isEqualTo("ORG");
         assertThat(view.templateCategory()).isEqualTo("positive_reply");
+    }
+
+    // ------------------------------------------------------------------------------------------------ B369 //
+
+    private static Review reviewOf(String body, int rating) {
+        Review review = review();
+        review.setBody(body);
+        review.setRating(rating);
+        return review;
+    }
+
+    private static ScopedPassage passage(KnowledgeScope scope, String heading, String text, int n) {
+        return new ScopedPassage(scope, heading, text,
+                UUID.fromString("a1b2c3d4-0000-4000-8000-00000000010" + n),
+                UUID.fromString("e5f6a7b8-0000-4000-8000-00000000010" + n),
+                "product-knowledge/SPEC:판매자", 0.9);
+    }
+
+    private static Optional<com.sellerops.agent.llm.AgentDraftService.ReviewAnswer> answerCiting(String text,
+            String... idEqualsQuote) {
+        List<com.sellerops.agent.llm.AgentDraftResponseParser.ReviewUse> used = new java.util.ArrayList<>();
+        for (String u : idEqualsQuote) {
+            String[] iq = u.split("=", 2);
+            used.add(new com.sellerops.agent.llm.AgentDraftResponseParser.ReviewUse(iq[0], iq[1]));
+        }
+        return Optional.of(new com.sellerops.agent.llm.AgentDraftService.ReviewAnswer(text, used));
+    }
+
+    private ReviewReplyDraftService.Provenance savedProvenance() {
+        ArgumentCaptor<ReviewReplyDraftService.Provenance> p = ArgumentCaptor.forClass(ReviewReplyDraftService.Provenance.class);
+        verify(drafts).saveAs(eq(ORG), eq(REVIEW), anyString(), anyString(), anyInt(), p.capture());
+        return p.getValue();
+    }
+
+    @Test
+    @DisplayName("B369 counterexample: one shared review word (보냉) is not a citation — saved 「리뷰만 참고」, no citations")
+    void aCitationTheReplyOnlySharesTheReviewsWordWithGroundsNothing() {
+        String body = "보냉이 좋아요";
+        retrieval(DraftKnowledgeState.GROUNDED, passage(KnowledgeScope.PRODUCT, "보냉 시간", "합성 보냉병은 6시간 보냉됩니다.", 1));
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting("보냉에 만족하셨다니 기쁩니다.", "근거 1=6시간 보냉됩니다"));
+
+        GeneratedReviewDraftView view = composer.compose(ORG, reviewOf(body, 5), body, "SELLER:u1");
+
+        assertThat(view.authorKind()).isEqualTo("MODEL");
+        assertThat(view.answerBasis()).isEqualTo("THANKS_ONLY");
+        assertThat(view.answerBasisNote()).contains("리뷰 내용만");
+        assertThat(view.evidence()).isEmpty();
+        verify(evidence, never()).save(any(ReviewDraftEvidence.class));
+        assertThat(savedProvenance().basis()).isEqualTo("THANKS_ONLY");
+    }
+
+    @Test
+    @DisplayName("B369: the same citation is kept when the reply states what it says (6시간) — and only that passage")
+    void aCitationTheReplyDrawsOnIsKeptAndTheUnusedCandidateIsNot() {
+        String body = "보냉이 좋아요";
+        retrieval(DraftKnowledgeState.GROUNDED,
+                passage(KnowledgeScope.PRODUCT, "보냉 시간", "합성 보냉병은 6시간 보냉됩니다.", 1),
+                passage(KnowledgeScope.PRODUCT, "세척 방법", "뚜껑 패킹은 분리해 미온수로 세척해 주세요.", 2));
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting("보냉에 만족하셨다니 기쁩니다. 6시간 보냉되는 제품이라 오래 시원하게 드실 수 있어요.",
+                        "근거 1=6시간 보냉됩니다"));
+
+        GeneratedReviewDraftView view = composer.compose(ORG, reviewOf(body, 5), body, "SELLER:u1");
+
+        assertThat(view.answerBasis()).isEqualTo("GROUNDED");
+        assertThat(view.evidence()).hasSize(1);
+        assertThat(view.evidence().get(0).snippet()).contains("6시간");
+        verify(evidence, org.mockito.Mockito.times(1)).save(any(ReviewDraftEvidence.class));
+    }
+
+    @Test
+    @DisplayName("B369: a figure is held when its citation is not the passage's words, or cites a past answer")
+    void anUnverifiedOrPastAnswerCitationDoesNotPassAClaim() {
+        String body = "보냉이 좋아요";
+        String reply = "보냉에 만족하셨다니 기쁩니다. 6시간 보냉되는 제품입니다.";
+        for (ScopedPassage shown : List.of(
+                passage(KnowledgeScope.PRODUCT, "보냉 시간", "합성 보냉병은 6시간 보냉됩니다.", 1),
+                passage(KnowledgeScope.PAST_ANSWER, "지난 답변", "합성 보냉병은 6시간 보냉됩니다.", 2))) {
+            org.mockito.Mockito.clearInvocations(drafts, evidence);
+            retrieval(DraftKnowledgeState.GROUNDED, shown);
+            String quote = shown.scope() == KnowledgeScope.PAST_ANSWER ? "근거 1=6시간 보냉됩니다" : "근거 1=12시간 보냉 유지됩니다";
+            when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                    .thenReturn(answerCiting(reply, quote));
+            GeneratedReviewDraftView view = composer.compose(ORG, reviewOf(body, 5), body, "SELLER:u1");
+            assertThat(view.draft()).as(shown.scope().name()).isNull();
+            assertThat(view.unavailableMessage()).contains("근거에 없는 수치");
+            verify(drafts, never()).saveAs(any(), any(), anyString(), anyString(), anyInt(), any());
+            verify(evidence, never()).save(any(ReviewDraftEvidence.class));
+        }
+    }
+
+    @Test
+    @DisplayName("B369 H18: a general delivery period passes only with the citation that states it; an order's state never")
+    void theGeneralDeliveryPeriodPassesOnlyWithItsCitation() {
+        String body = "배송이 일주일이나 걸렸어요.";
+        retrieval(DraftKnowledgeState.GROUNDED, passage(KnowledgeScope.ORG_OPERATIONS, "배송 기간", "택배 배송은 보통 1~2일 걸립니다.", 1));
+        String reply = "보통 1~2일이면 받으실 수 있는데 일주일이나 걸려 불편하셨겠어요. 죄송합니다.";
+
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting(reply));
+        assertThat(composer.compose(ORG, reviewOf(body, 1), body, "SELLER:u1").draft()).as("uncited").isNull();
+
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting(reply, "근거 1=택배 배송은 보통 1~2일 걸립니다"));
+        GeneratedReviewDraftView cited = composer.compose(ORG, reviewOf(body, 1), body, "SELLER:u1");
+        assertThat(cited.draft().body()).isEqualTo(reply);
+        assertThat(cited.answerBasis()).isEqualTo("GROUNDED");
+        assertThat(cited.reviewStatus()).as("the delay is answered").isNull();
+
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting("주문하신 상품은 1~2일 내 도착합니다. 불편을 드려 죄송합니다.",
+                        "근거 1=택배 배송은 보통 1~2일 걸립니다"));
+        assertThat(composer.compose(ORG, reviewOf(body, 1), body, "SELLER:u1").draft()).as("this order's arrival").isNull();
+    }
+
+    @Test
+    @DisplayName("B369 ②: a safe draft that skips the complaint is saved and marked 「검토 필요」 with the complaint as the reason")
+    void aSafeDraftThatSkipsTheComplaintIsSavedAndMarked() {
+        String body = "배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.";
+        retrieval(DraftKnowledgeState.NO_LIBRARY);
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting("빨리 받으셨다니 기쁩니다. 소중한 후기 감사합니다."));
+
+        GeneratedReviewDraftView view = composer.compose(ORG, reviewOf(body, 5), body, "SELLER:u1");
+
+        assertThat(view.authorKind()).isEqualTo("MODEL");
+        assertThat(view.draft()).isNotNull();
+        assertThat(view.reviewStatus()).isEqualTo("NEEDS_REVIEW");
+        assertThat(view.reviewReason()).contains("「뚜껑이 잘 안 닫혀서 물이 새요」");
+
+        when(model.draftReviewReply(eq(ORG), eq(body), any(), eq(TEMPLATE), nullable(String.class)))
+                .thenReturn(answerCiting("빨리 받으셨는데 뚜껑이 잘 안 닫혀 물이 새서 불편하셨겠어요. 죄송합니다."));
+        GeneratedReviewDraftView answered = composer.compose(ORG, reviewOf(body, 5), body, "SELLER:u1");
+        assertThat(answered.reviewStatus()).isNull();
+        assertThat(answered.reviewReason()).isNull();
+    }
+
+    /** The fake writer's answer (B369): a reply, and 「근거 1」 cited with each quote — the first shown passage. */
+    private static Optional<com.sellerops.agent.llm.AgentDraftService.ReviewAnswer> answer(String text, String... quotes) {
+        List<com.sellerops.agent.llm.AgentDraftResponseParser.ReviewUse> used = new java.util.ArrayList<>();
+        for (String q : quotes) {
+            used.add(new com.sellerops.agent.llm.AgentDraftResponseParser.ReviewUse("근거 1", q));
+        }
+        return Optional.of(new com.sellerops.agent.llm.AgentDraftService.ReviewAnswer(text, used));
     }
 }

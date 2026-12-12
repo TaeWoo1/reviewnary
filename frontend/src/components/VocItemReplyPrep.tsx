@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { GroundedReviewDraft } from "./GroundedReviewDraft";
+import { Status } from "./ui/Status";
 import { Disclosure } from "./ui/Disclosure";
 import { api } from "../lib/apiClient";
 import { copyText } from "../lib/clipboard";
@@ -76,11 +77,38 @@ interface OutcomeAttempt {
  * (no stored draft, so no author) got it too. Silence is the honest report for an unrecorded author,
  * and `ReviewReplyPrepView.draftAuthorKind` says the same thing on its own side of the wire.
  */
-export function draftProvenanceNote(authorKind: string | null, approved: boolean): string | null {
+/**
+ * What the editor starts with: the saved draft, else nothing (B354/B366). The rating's template used to fill the editor
+ * on open, so every review one rating sends to the same template showed the same sentence before anyone chose it — and
+ * one 저장 stored it. The template now goes in only when the seller presses 「기본 문구 불러오기」.
+ */
+export function seededBody(prep: Pick<ReviewReplyPrep, "draft">): string {
+  return prep.draft != null ? prep.draft.body : "";
+}
+
+/** Whether 「기본 문구 불러오기」 is offered: nothing saved, nothing typed, a template to load. */
+export function offersTemplateLoad(
+  prep: Pick<ReviewReplyPrep, "draft" | "suggestion">,
+  body: string,
+  canSave: boolean,
+  approved: boolean,
+): boolean {
+  return canSave && !approved && prep.draft == null && body.trim() === "" && prep.suggestion.body.trim() !== "";
+}
+
+export function draftProvenanceNote(
+  authorKind: string | null,
+  approved: boolean,
+  basis: string | null = null,
+): string | null {
   const check = approved ? "" : " 내용을 확인하고 직접 고쳐 주세요.";
+  // THANKS_ONLY (B368): no saved knowledge was used — 「저장된 지식을 근거로」 would be false over this draft.
+  if (authorKind === "MODEL" && basis === "THANKS_ONLY") return `아래 초안은 리뷰 내용만 참고해 AI가 썼습니다.${check}`;
   if (authorKind === "MODEL") return `아래 초안은 저장된 지식을 근거로 AI가 썼습니다.${check}`;
   if (authorKind === "SELLER") return "아래 초안은 판매자가 직접 쓴 문장입니다.";
-  if (authorKind === "RULE") return `아래 초안은 저장된 문구에서 시작합니다.${check}`;
+  // RULE is the template saved as it came — a loaded 기본 문구, or the AI press's floor when no model sentence could be
+  // saved. 「저장된 문구에서 시작합니다」 read as the AI's own saved draft; say what it is (B366).
+  if (authorKind === "RULE") return `아래 초안은 저장된 기본 문구입니다.${check}`;
   return null;
 }
 
@@ -276,9 +304,9 @@ export function VocItemReplyPrep({
       if (!active || next == null) {
         return;
       }
-      // Seed the editor once: the saved draft if there is one, else the suggestion. Never
-      // over an edit in progress — see `dirty`.
-      setBody((current) => (current === "" ? (next.draft?.body ?? next.suggestion.body) : current));
+      // Seed the editor once: the saved draft if there is one, else nothing (B366). Never over an edit in progress —
+      // see `dirty`. Opening a review saves nothing and fills in nothing.
+      setBody((current) => (current === "" ? seededBody(next) : current));
     })();
     return () => {
       active = false;
@@ -336,7 +364,7 @@ export function VocItemReplyPrep({
   async function refresh() {
     const next = await load();
     if (next != null && !dirty) {
-      setBody(next.draft?.body ?? next.suggestion.body);
+      setBody(seededBody(next));
     }
   }
 
@@ -613,6 +641,7 @@ export function VocItemReplyPrep({
           storedBasis={prep.draftAnswerBasis ?? null}
           storedBasisNote={prep.draftAnswerBasisNote ?? null}
           hasStoredDraft={prep.draft !== null}
+          storedVersion={prep.draft?.version ?? null}
           onDrafted={(generated) => {
             setBody(generated);
             setDirty(false);
@@ -627,8 +656,36 @@ export function VocItemReplyPrep({
         <label htmlFor={editorId} className="text-sm font-semibold text-muted">
           답변 초안
         </label>
-        {draftProvenanceNote(prep.draftAuthorKind, approved) ? (
-          <p className="text-sm text-muted">{draftProvenanceNote(prep.draftAuthorKind, approved)}</p>
+        {draftProvenanceNote(prep.draftAuthorKind, approved, prep.draftAnswerBasis ?? null) ? (
+          <p className="text-sm text-muted">
+            {draftProvenanceNote(prep.draftAuthorKind, approved, prep.draftAnswerBasis ?? null)}
+          </p>
+        ) : null}
+        {/* B369: an AI draft that left the customer's complaint unanswered. The server refuses to approve it as it
+            stands (the 승인 button below reads that same rule); editing and saving it is the way through. */}
+        {prep.draftReviewStatus === "NEEDS_REVIEW" && !approved ? (
+          <p className="flex flex-wrap items-center gap-2 text-sm" role="status" data-testid="draft-needs-review">
+            <Status tone="warn">검토 필요</Status>
+            {prep.draftReviewReason ? <span className="break-keep text-ink">{prep.draftReviewReason}</span> : null}
+          </p>
+        ) : null}
+        {offersTemplateLoad(prep, body, canSave, approved) ? (
+          <div className="flex flex-col items-start gap-1">
+            <p className="text-sm text-muted">
+              기본 문구는 자동으로 넣지 않습니다. 직접 쓰거나, AI 초안 또는 기본 문구에서 시작해 주세요.
+            </p>
+            <button
+              type="button"
+              data-testid="load-template"
+              onClick={() => {
+                setBody(prep.suggestion.body);
+                setDirty(true);
+              }}
+              className="rounded-lg border border-line px-3 py-1.5 text-sm text-ink"
+            >
+              기본 문구 불러오기
+            </button>
+          </div>
         ) : null}
         <textarea
           id={editorId}

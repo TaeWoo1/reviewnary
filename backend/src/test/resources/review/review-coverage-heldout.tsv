@@ -1,0 +1,11 @@
+id	expect	review	reply	what
+CH01	NEEDS_REVIEW	포장은 꼼꼼했어요. 그런데 제품에 흠집이 있었어요. 그리고 설명서가 빠져 있었어요.	꼼꼼한 포장이 마음에 드셨다니 기쁩니다. 흠집이 있어 속상하셨겠어요. 죄송합니다.	three sentences, one complaint missed
+CH02	COVERED	포장은 꼼꼼했어요. 그런데 제품에 흠집이 있었어요. 그리고 설명서가 빠져 있었어요.	꼼꼼한 포장이 마음에 드셨다니 기쁩니다. 흠집이 있고 설명서까지 빠져 있어 많이 속상하셨겠어요. 죄송합니다.	three sentences, both complaints
+CH03	NEEDS_REVIEW	맛은 좋은데 양이 너무 적어요.	맛있게 드셨다니 기쁩니다. 다음에도 찾아 주세요.	praise only
+CH04	COVERED	맛은 좋은데 양이 너무 적어요.	맛있게 드셨다니 기쁩니다. 양이 적어 아쉬우셨겠어요. 죄송합니다.	names it
+CH05	NEEDS_REVIEW	소리가 커서 밤에 쓰기 어려워요.	이용해 주셔서 감사합니다. 불편을 드려 죄송합니다.	generic apology
+CH06	COVERED	소리가 커서 밤에 쓰기 어려워요.	소음 때문에 밤에 쓰시기 불편하셨겠어요. 죄송합니다.	synonym
+CH07	NEEDS_REVIEW	색은 예쁜데 금방 벗겨졌어요.	색이 마음에 드셨다니 기쁩니다. 벗겨진 곳은 없으셨다니 다행입니다.	denial
+CH08	COVERED	색은 예쁜데 금방 벗겨졌어요.	색이 마음에 드셨다니 기쁩니다. 코팅이 금방 벗겨져 속상하셨겠어요. 죄송합니다.	names it
+CH09	COVERED	별로 기대 안 했는데 아주 좋아요.	기대 이상으로 만족하셨다니 기쁩니다. 감사합니다.	praise with a reservation word
+CH10	NEEDS_REVIEW	배송은 빨랐어요. 근데 박스가 찌그러져 왔어요.	빨리 받으셨다니 기쁩니다. 좋은 하루 보내세요.	praise only

@@ -1,0 +1,21 @@
+id	expect	review	reply	what
+C01	NEEDS_REVIEW	배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.	빠르게 받으셨다니 기쁩니다. 소중한 후기 감사합니다.	high-star mixed, praise only
+C02	COVERED	배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.	빨리 받으셨는데 뚜껑이 잘 안 닫혀 물이 새서 불편하셨겠어요. 불편을 드려 죄송합니다.	names it
+C03	COVERED	배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.	빨리 받으셨다니 다행이에요. 다만 마개가 헐거워 누수가 있었다니 정말 죄송합니다.	paraphrase
+C04	NEEDS_REVIEW	배송은 빨랐는데 뚜껑이 잘 안 닫혀서 물이 새요.	빨리 받으셨다니 기쁩니다. 불편을 드려 죄송합니다.	generic apology
+C05	NEEDS_REVIEW	보냉은 좋은데 세척이 불편하고 뚜껑에서 냄새가 나요.	보냉에 만족하셨다니 기쁩니다. 세척이 불편하셨던 점 죄송합니다.	two complaints, one missed
+C06	COVERED	보냉은 좋은데 세척이 불편하고 뚜껑에서 냄새가 나요.	보냉에 만족하셨다니 기쁩니다. 세척이 번거로우시고 뚜껑 냄새까지 나서 불편하셨겠어요. 죄송합니다.	two complaints, both
+C07	NEEDS_REVIEW	디자인은 예쁜데 뚜껑이 잘 안 닫혀요.	디자인이 마음에 드셨다니 기쁩니다. 뚜껑도 문제없이 쓰셨다니 다행입니다.	reply denies the complaint
+C08	COVERED	보냉은 좋은데 세척이 쉽지 않아요.	보냉에 만족하셨다니 기쁩니다. 세척이 쉽지 않으셨다니 죄송합니다.	negated complaint restated
+C09	NEEDS_REVIEW	보냉은 좋은데 세척이 쉽지 않아요.	보냉에 만족하셨다니 기쁩니다. 세척도 어렵지 않으셨다니 다행이에요.	negation turned into denial
+C10	COVERED	생각보다 무거워요. 그래도 보냉은 좋아요.	무게가 부담되셨군요. 보냉에 만족하셨다니 다행입니다.	empathy without apology
+C11	COVERED	물이 새요.	물이 새서 많이 불편하셨겠어요. 정말 죄송합니다.	short complaint
+C12	NEEDS_REVIEW	물이 새요.	소중한 후기 감사합니다. 앞으로도 많은 관심 부탁드립니다.	thanks only
+C13	COVERED	보냉이 오래가서 여름 출근길에 딱이에요.	여름 출근길에 딱 맞으셨다니 기쁩니다. 후기 감사합니다.	no complaint
+C14	COVERED	배송이 일주일이나 걸렸어요.	오래 기다리시느라 답답하셨겠어요. 불편을 드려 죄송합니다.	paraphrase of delay
+C15	NEEDS_REVIEW	배송이 일주일이나 걸렸어요.	후기 남겨 주셔서 감사합니다. 불편을 드려 죄송합니다.	generic apology
+C16	COVERED	흠잡을 데 없이 좋아요.	만족하셨다니 기쁩니다. 감사합니다.	praise with a reservation word
+C17	NEEDS_REVIEW	색은 예쁜데 손잡이가 헐겁고 뚜껑이 뻑뻑하고 냄새도 나요.	색이 마음에 드셨다니 기쁩니다. 손잡이와 뚜껑이 불편하셨겠어요. 죄송합니다.	three complaints, one missed
+C18	COVERED	디자인은 좋은데 사이즈가 작아요.	디자인이 마음에 드셨다니 기쁩니다. 크기가 작게 느껴지셨다니 아쉬우셨겠어요.	synonym
+C19	NEEDS_REVIEW	디자인은 좋은데 사이즈가 작아요.	디자인이 마음에 드셨다니 기쁩니다. 아쉬운 점이 있으셨다니 죄송합니다.	vague regret
+C20	COVERED	제품은 좋은데 배송이 너무 늦었어요.	제품에 만족하셨다니 기쁩니다. 배송 지연으로 기다리시게 해 죄송합니다.	different words for delay

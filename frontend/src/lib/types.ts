@@ -1244,6 +1244,14 @@ export interface ReviewReplyPrep {
   draftAnswerBasis: string | null;
   /** The seller-facing sentence for `draftAnswerBasis`, chosen by the backend. Null when it is. */
   draftAnswerBasisNote: string | null;
+  /**
+   * B369: 「NEEDS_REVIEW」 when the saved head is an AI draft that left a complaint of the review unanswered — it cannot be
+   * approved as it stands (`capabilities.canApprove` is false by the same rule) and the seller edits and saves it.
+   * Computed on read, so it says the same after a reopen. Null otherwise, and for an approved head.
+   */
+  draftReviewStatus?: "NEEDS_REVIEW" | string | null;
+  /** Why, in the customer's own words (「…」을 답글이 다루지 않았습니다). Null when there is no status. */
+  draftReviewReason?: string | null;
 }
 
 /**
@@ -1409,15 +1417,30 @@ export interface ReviewKnowledgeGapView {
  * vendor, a refused promise) and never a statement about the seller's knowledge.
  */
 export interface GeneratedReviewDraftView {
-  draft: ReviewReplyDraft;
-  authorKind: string;
-  answerBasis: "GROUNDED" | "NO_ANSWER_BASIS" | string;
-  answerBasisNote: string;
+  /**
+   * The saved version. Null when the press saved NOTHING (B368): capability off, quota, no model answer, or a claim the
+   * pre-save check refused — the head the seller already had is unchanged, and `unavailableMessage` says why.
+   */
+  draft: ReviewReplyDraft | null;
+  /**
+   * The SAVED version's author. Null when an identical body returned an existing head that recorded none (B366): the
+   * response then reports that stored row, never what the press itself computed.
+   */
+  authorKind: string | null;
+  /**
+   * THANKS_ONLY (B368): the model wrote from the review alone, no evidence. EVIDENCE_UNUSED (B366) is only read back from
+   * older template versions. Null as above, and when nothing was saved.
+   */
+  answerBasis: "GROUNDED" | "THANKS_ONLY" | "NO_ANSWER_BASIS" | "EVIDENCE_UNUSED" | string | null;
+  answerBasisNote: string | null;
   evidence: DraftEvidenceView[];
   knowledgeGaps: ReviewKnowledgeGapView[];
   templateCategory: string;
   templateSource: string;
   unavailableMessage: string | null;
+  /** B369: the saved draft's 「검토 필요」 — the same rule and words as the prep view's `draftReviewStatus`. */
+  reviewStatus?: "NEEDS_REVIEW" | string | null;
+  reviewReason?: string | null;
 }
 
 // Mirrors dto.ReviewReplySubmissionRunResponse. `submissionRef` is an opaque, single-use binding the

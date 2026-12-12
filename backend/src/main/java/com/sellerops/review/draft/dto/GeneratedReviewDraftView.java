@@ -41,5 +41,8 @@ public record GeneratedReviewDraftView(ReviewReplyDraftView draft, String author
                                        List<DraftEvidenceView> evidence,
                                        List<ReviewKnowledgeGapView> knowledgeGaps,
                                        String templateCategory, String templateSource,
-                                       String unavailableMessage) {
+                                       String unavailableMessage,
+                                       // B369: 「검토 필요」 — a saved AI draft that left a complaint unanswered; it
+                                       // cannot be approved until the seller edits it. Null when there is nothing to say.
+                                       String reviewStatus, String reviewReason) {
 }
